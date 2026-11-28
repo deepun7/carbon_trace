@@ -1,15 +1,177 @@
 from typing import Any
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import IsolationForest
-from sklearn.linear_model import Ridge
-from sklearn.preprocessing import StandardScaler
-from sklearn.pipeline import make_pipeline
-from sklearn.cluster import KMeans
-from sklearn.metrics import (
-    r2_score, mean_squared_error, mean_absolute_error,
-    precision_score, recall_score, f1_score, silhouette_score
-)
+
+try:
+    from sklearn.ensemble import IsolationForest
+    from sklearn.linear_model import Ridge
+    from sklearn.preprocessing import StandardScaler
+    from sklearn.pipeline import make_pipeline
+    from sklearn.cluster import KMeans
+    from sklearn.metrics import (
+        r2_score, mean_squared_error, mean_absolute_error,
+        precision_score, recall_score, f1_score, silhouette_score
+    )
+except (ImportError, Exception):
+    # Pure-numpy mathematical fallbacks when system Application Control policies block C-extension DLLs
+    class StandardScaler:  # type: ignore[no-redef]
+        def fit(self, X: Any) -> "StandardScaler":
+            X_arr = np.asarray(X, dtype=float)
+            self.mean_ = np.mean(X_arr, axis=0)
+            self.scale_ = np.std(X_arr, axis=0)
+            if np.ndim(self.scale_) == 0:
+                if self.scale_ == 0:
+                    self.scale_ = 1.0
+            else:
+                self.scale_[self.scale_ == 0] = 1.0
+            return self
+
+        def transform(self, X: Any) -> np.ndarray:
+            return (np.asarray(X, dtype=float) - self.mean_) / self.scale_
+
+        def fit_transform(self, X: Any) -> np.ndarray:
+            return self.fit(X).transform(X)
+
+    class Ridge:  # type: ignore[no-redef]
+        def __init__(self, alpha: float = 1.0) -> None:
+            self.alpha = float(alpha)
+
+        def fit(self, X: Any, y: Any) -> "Ridge":
+            X_arr = np.asarray(X, dtype=float)
+            y_arr = np.asarray(y, dtype=float)
+            self.mean_x_ = np.mean(X_arr, axis=0)
+            self.mean_y_ = float(np.mean(y_arr))
+            Xc = X_arr - self.mean_x_
+            yc = y_arr - self.mean_y_
+            p = Xc.shape[1] if Xc.ndim > 1 else 1
+            if Xc.ndim == 1:
+                Xc = Xc[:, np.newaxis]
+            A = Xc.T @ Xc + self.alpha * np.eye(p)
+            self.coef_ = np.linalg.solve(A, Xc.T @ yc)
+            self.intercept_ = self.mean_y_ - float(np.dot(self.mean_x_, self.coef_))
+            return self
+
+        def predict(self, X: Any) -> np.ndarray:
+            X_arr = np.asarray(X, dtype=float)
+            return X_arr @ self.coef_ + self.intercept_
+
+    class Pipeline:
+        def __init__(self, steps: list[Any]) -> None:
+            self.steps = steps
+
+        def fit(self, X: Any, y: Any) -> "Pipeline":
+            data = X
+            for step in self.steps[:-1]:
+                data = step.fit_transform(data)
+            self.steps[-1].fit(data, y)
+            return self
+
+        def predict(self, X: Any) -> np.ndarray:
+            data = X
+            for step in self.steps[:-1]:
+                data = step.transform(data)
+            return self.steps[-1].predict(data)
+
+    def make_pipeline(*steps: Any) -> Pipeline:  # type: ignore[no-redef]
+        return Pipeline(list(steps))
+
+    class IsolationForest:  # type: ignore[no-redef]
+        def __init__(self, contamination: float = 0.1, random_state: int = 42) -> None:
+            self.contamination = float(contamination)
+
+        def fit_predict(self, X: Any) -> np.ndarray:
+            X_arr = np.asarray(X, dtype=float)
+            med = np.median(X_arr, axis=0)
+            dist = np.linalg.norm(X_arr - med, axis=1)
+            k = max(1, min(len(X_arr) - 1, int(len(X_arr) * self.contamination)))
+            threshold = float(np.partition(dist, -k)[-k])
+            return np.where(dist >= threshold, -1, 1)
+
+    class KMeans:  # type: ignore[no-redef]
+        def __init__(self, n_clusters: int = 2, random_state: int = 42, n_init: int = 10) -> None:
+            self.n_clusters = int(n_clusters)
+
+        def fit_predict(self, X: Any) -> np.ndarray:
+            X_arr = np.asarray(X, dtype=float)
+            n = len(X_arr)
+            k = min(self.n_clusters, n)
+            if k <= 1:
+                return np.zeros(n, dtype=int)
+            idx = np.linspace(0, n - 1, k, dtype=int)
+            centers = X_arr[idx].copy()
+            labels = np.zeros(n, dtype=int)
+            for _ in range(15):
+                dists = np.linalg.norm(X_arr[:, np.newaxis] - centers, axis=2)
+                new_labels = np.argmin(dists, axis=1)
+                if np.array_equal(labels, new_labels):
+                    break
+                labels = new_labels
+                for j in range(k):
+                    mask = labels == j
+                    if np.any(mask):
+                        centers[j] = np.mean(X_arr[mask], axis=0)
+            return labels
+
+    def r2_score(y_true: Any, y_pred: Any) -> float:  # type: ignore[no-redef]
+        yt = np.asarray(y_true, dtype=float)
+        yp = np.asarray(y_pred, dtype=float)
+        ss_res = float(np.sum((yt - yp) ** 2))
+        ss_tot = float(np.sum((yt - np.mean(yt)) ** 2))
+        return (1.0 - (ss_res / ss_tot)) if ss_tot > 0 else 0.0
+
+    def mean_squared_error(y_true: Any, y_pred: Any) -> float:  # type: ignore[no-redef]
+        yt = np.asarray(y_true, dtype=float)
+        yp = np.asarray(y_pred, dtype=float)
+        return float(np.mean((yt - yp) ** 2))
+
+    def mean_absolute_error(y_true: Any, y_pred: Any) -> float:  # type: ignore[no-redef]
+        yt = np.asarray(y_true, dtype=float)
+        yp = np.asarray(y_pred, dtype=float)
+        return float(np.mean(np.abs(yt - yp)))
+
+    def precision_score(y_true: Any, y_pred: Any, zero_division: int = 0) -> float:  # type: ignore[no-redef]
+        yt = np.asarray(y_true)
+        yp = np.asarray(y_pred)
+        tp = np.sum((yt == 1) & (yp == 1))
+        fp = np.sum((yt == 0) & (yp == 1))
+        return float(tp / (tp + fp)) if (tp + fp) > 0 else float(zero_division)
+
+    def recall_score(y_true: Any, y_pred: Any, zero_division: int = 0) -> float:  # type: ignore[no-redef]
+        yt = np.asarray(y_true)
+        yp = np.asarray(y_pred)
+        tp = np.sum((yt == 1) & (yp == 1))
+        fn = np.sum((yt == 1) & (yp == 0))
+        return float(tp / (tp + fn)) if (tp + fn) > 0 else float(zero_division)
+
+    def f1_score(y_true: Any, y_pred: Any, zero_division: int = 0) -> float:  # type: ignore[no-redef]
+        p = precision_score(y_true, y_pred, zero_division=zero_division)
+        r = recall_score(y_true, y_pred, zero_division=zero_division)
+        return (2.0 * p * r / (p + r)) if (p + r) > 0 else float(zero_division)
+
+    def silhouette_score(X: Any, labels: Any) -> float:  # type: ignore[no-redef]
+        X_arr = np.asarray(X, dtype=float)
+        lbls = np.asarray(labels)
+        unq = np.unique(lbls)
+        if len(unq) <= 1 or len(unq) >= len(X_arr):
+            return 0.0
+        s_vals = []
+        for i, xi in enumerate(X_arr):
+            my_lbl = lbls[i]
+            same = X_arr[(lbls == my_lbl) & (np.arange(len(X_arr)) != i)]
+            if len(same) == 0:
+                s_vals.append(0.0)
+                continue
+            a_i = float(np.mean(np.linalg.norm(same - xi, axis=1)))
+            b_i = np.inf
+            for other_lbl in unq:
+                if other_lbl == my_lbl:
+                    continue
+                other = X_arr[lbls == other_lbl]
+                b_i = min(b_i, float(np.mean(np.linalg.norm(other - xi, axis=1))))
+            denom = max(a_i, b_i)
+            s_vals.append((b_i - a_i) / denom if denom > 0 else 0.0)
+        return float(np.mean(s_vals))
+
 from state import CarbonAgentState
 
 

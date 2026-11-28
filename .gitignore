@@ -2,6 +2,8 @@
 __pycache__/
 *.pyc
 data/
+venv/
+.pytest_cache/
 
 # Manual PDFs excluded from repository
 [Cc]arbon[Tt]race_[Mm]aster_[Mm]anual*.pdf
